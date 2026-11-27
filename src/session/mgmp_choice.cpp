@@ -1336,6 +1336,37 @@ bool choice_level_screen_up() {
 }
 bool choice_level_screen_mine() { return g.level_mine; }
 
+// LevelUpScreen::init (0x37AF6B..0x37AF8B) binds opt0..opt3
+// in the movie at +0xB0. Dim those anchor nodes, so the complete card (title,
+// icon, cost and description) stays readable and the rest of the screen stays
+// bright. Node colour is the same mul/add RGBA transform used by classpick.
+static void dim_level_options(void* screen, bool dim) {
+    if (!g.base) return;
+    void* movie = nullptr;
+    void* nodes = nullptr;
+    if (!mem_read((uint8_t*)screen + 0xB0, &movie, sizeof(movie)) || !movie ||
+        !mem_read((uint8_t*)movie + 0x38, &nodes, sizeof(nodes)) || !nodes) return;
+    constexpr float kDim = 0.60f;
+    struct InlineName { char text[16]; uint64_t length, capacity; };
+    using FindNode = void* (__fastcall*)(void*, const void*);
+    for (int i = 0; i < 4; ++i) {
+        InlineName name{{'o','p','t',char('0'+i),0}, 4, 15};
+        void* node = nullptr;
+        __try { node = ((FindNode)(g.base + 0x5A100))(nodes, &name); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { node = nullptr; }
+        float colour[8]{};
+        if (!node || !mem_read((uint8_t*)node + 0x78, colour, sizeof(colour))) continue;
+        // Leave native animations alone, and only undo our own tint.
+        const bool plain = (colour[0] == 1.0f || colour[0] == kDim) &&
+                           colour[0] == colour[1] && colour[0] == colour[2] &&
+                           colour[4] == 0.0f && colour[5] == 0.0f && colour[6] == 0.0f;
+        const float want = dim ? kDim : 1.0f;
+        if (!plain || colour[0] == want) continue;
+        colour[0] = colour[1] = colour[2] = want;
+        mem_write((uint8_t*)node + 0x78, colour, sizeof(float) * 3);
+    }
+}
+
 void choice_on_level_update(void* level_screen) {
     if (!g.on || !level_screen) return;
     g.level_seen_at = GetTickCount64();
@@ -1412,6 +1443,13 @@ void choice_on_level_update(void* level_screen) {
             net_send_choice(m);
         }
     }
+
+    // Mirror select_option's ownership gate, including the existing hand-back
+    // and host fallback when the other player has no screen for this cat.
+    const bool host_fallback = !g.is_client && cat != g.client_open_cat &&
+                              GetTickCount64() - g.screen_at >= State::kOpenWaitMs;
+    dim_level_options(level_screen, net_active() && net_peer_count() >= 2 && cat &&
+                      !mine && !host_fallback && cat != g.released_cat);
 
     if (!mine && !committed) apply_rerolls(level_screen, cat);
 

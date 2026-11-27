@@ -59,6 +59,7 @@ struct State {
     char     dial_addr[64] = {};
     uint16_t dial_port = 0;
     uint64_t closed_at = 0;
+    char peer_names[kMaxPeers][64] = {};
 };
 
 State g;
@@ -159,6 +160,10 @@ Hello our_hello() {
     h.build_hash = g.build_hash;
     _snprintf_s(h.name, sizeof(h.name), _TRUNCATE, "%s",
                 net_role() == NetRole::Host ? "host" : "client");
+    if (config_steam()) {
+        const char* nickname = steamlink_self_name();
+        if (nickname[0]) strncpy_s(h.name, nickname, _TRUNCATE);
+    }
     return h;
 }
 
@@ -230,6 +235,7 @@ void handle_hello(uint8_t from, const Hello& h) {
     }
     log_line("SESSION", "peer %u '%s' accepted (proto %u)",
              (unsigned)from, h.name[0] ? h.name : "?", h.proto);
+    if (from < kMaxPeers) strncpy_s(g.peer_names[from], h.name, _TRUNCATE);
 
     if (net_role() != NetRole::Host) return;
 
@@ -514,11 +520,18 @@ void session_request_join(const char* addr, uint16_t port) {
 
 void session_request_disconnect() { g.request = Request::Disconnect; }
 
+const char* session_peer_name(uint8_t peer) {
+    const char* name = peer < kMaxPeers ? g.peer_names[peer] : "";
+    if (!strcmp(name, "host") || !strcmp(name, "client")) return "";
+    return name;
+}
+
 bool        session_request_pending() { return g.request != Request::None; }
 const char* session_last_action()     { return g.last_action; }
 
 void session_shutdown() {
     if (!g.started) return;
+    memset(g.peer_names, 0, sizeof(g.peer_names));
     music_reset();
     cursor_shutdown();
     overlay_shutdown();

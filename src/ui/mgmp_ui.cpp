@@ -480,6 +480,66 @@ void draw_night(const char* const* lines, uint32_t n, bool over_loading) {
     if (!open) night_dismiss();
 }
 
+// Ownership marker: above the cat in collars, between the inventory headings.
+// Use the same centered 16:9 canvas as the game's UI; no input or new hooks.
+void draw_cat_owner_badge(const ClassCatBadgeView& cat) {
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float scale = paper_scale();
+    if (scale <= 0.0f) return;
+    const ImVec2 origin((display.x - 1920.0f * scale) * 0.5f,
+                        (display.y - 1080.0f * scale) * 0.5f);
+    auto point = [&](float x, float y) {
+        if (cat.inventory) {
+            x = 764.0f + (x - 653.0f) * 0.74f;
+            y = 22.0f + (y - 166.0f) * 0.65f;
+        }
+        return ImVec2(origin.x + x * scale, origin.y + y * scale);
+    };
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImU32 ink = IM_COL32(38, 36, 34, 255);
+    paper(dl, point(653, 166), point(923, 300), true, false);
+    const float icon_scale = scale * (cat.inventory ? 0.75f : 1.0f);
+
+    if (cat.mine) {
+        // Smaller paw stamp for your cat.
+        dl->AddEllipseFilled(point(788, 210), ImVec2(11 * icon_scale, 8 * icon_scale), ink);
+        dl->AddEllipseFilled(point(774, 200), ImVec2(5 * icon_scale, 7 * icon_scale), ink, -0.4f);
+        dl->AddEllipseFilled(point(783, 192), ImVec2(5 * icon_scale, 7 * icon_scale), ink, -0.15f);
+        dl->AddEllipseFilled(point(794, 192), ImVec2(5 * icon_scale, 7 * icon_scale), ink, 0.15f);
+        dl->AddEllipseFilled(point(803, 200), ImVec2(5 * icon_scale, 7 * icon_scale), ink, 0.4f);
+    } else {
+        // A player silhouette distinguishes another player's companion.
+        dl->AddCircleFilled(point(788, 191), 8 * icon_scale, ink);
+        dl->AddEllipseFilled(point(788, 211), ImVec2(16 * icon_scale, 9 * icon_scale), ink);
+    }
+    const char* label = cat.mine
+        ? (cat.sex == 1 ? tr(u8"\u0412\u0430\u0448\u0430 \u043a\u043e\u0448\u0435\u0447\u043a\u0430", "Your kitty")
+           : cat.sex == 0 ? tr(u8"\u0412\u0430\u0448 \u043a\u043e\u0442\u0438\u043a", "Your kitty")
+           : tr(u8"\u0412\u0430\u0448 \u043f\u0438\u0442\u043e\u043c\u0435\u0446", "Your companion"))
+        : (cat.sex == 1 ? tr(u8"\u041a\u043e\u0448\u0435\u0447\u043a\u0430 \u0438\u0433\u0440\u043e\u043a\u0430", "Kitty belonging to")
+           : cat.sex == 0 ? tr(u8"\u041a\u043e\u0442\u0438\u043a \u0438\u0433\u0440\u043e\u043a\u0430", "Kitty belonging to")
+           : tr(u8"\u041f\u0438\u0442\u043e\u043c\u0435\u0446 \u0438\u0433\u0440\u043e\u043a\u0430", "Companion belonging to"));
+    ImFont* font = g.paper_font ? g.paper_font : ImGui::GetFont();
+    auto line = [&](const char* text, float y, float desired_size) {
+        float size = desired_size * scale * (cat.inventory ? 0.75f : 1.0f);
+        const float max_width = (cat.inventory ? 174.0f : 238.0f) * scale;
+        ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+        if (extent.x > max_width) {
+            size *= max_width / extent.x;
+            extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+        }
+        const ImVec2 center = point(788, y);
+        dl->AddText(font, size, ImVec2(center.x - extent.x * 0.5f, center.y), ink, text);
+    };
+    line(label, cat.mine ? 243.0f : 228.0f, 34.0f);
+    if (!cat.mine) {
+        char fallback[48];
+        snprintf(fallback, sizeof(fallback), "%s %u", tr(u8"\u0418\u0433\u0440\u043e\u043a", "Player"),
+                 (unsigned)cat.owner_position + 1);
+        line(cat.owner_name[0] ? cat.owner_name : fallback, 267.0f, 23.0f);
+    }
+}
+
 // A one-line scrap at the top, no buttons, not taking the mouse.
 // `beside_round`: in a fight, top right under the game's turn order (the
 // user's pick, 2026-11-05), not over the round counter; otherwise centred.
@@ -1310,7 +1370,9 @@ void ui_on_swap(void* window) {
     uint32_t ready_count = 0, ready_total = 0;
     const bool run_ready = !loading && classpick_ready_badge(ready_count, ready_total);
     const bool house_ready = house_ready_visible();
-    g.forced = loading || night || note || run_ready || house_ready;
+    ClassCatBadgeView cat_badge;
+    const bool show_cat_badge = !loading && !night && classpick_current_cat_badge(cat_badge);
+    g.forced = loading || night || note || run_ready || house_ready || show_cat_badge;
     if (!g.visible && !g.forced) return;
 
     if (!g.ready) {
@@ -1334,6 +1396,7 @@ void ui_on_swap(void* window) {
     if (night) draw_night(night, nights, loading);
     if (host_left) draw_paper_note(note, true);
     else if (!night && note && !loading) draw_paper_note(note, true);   // all in the top right corner
+    if (show_cat_badge) draw_cat_owner_badge(cat_badge);
     if (house_ready && !loading && !night && !run_ready) {
         const unsigned action = startrun_box_has_cats() ? 1 : 0;
         char label[96];

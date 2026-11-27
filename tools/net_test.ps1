@@ -304,7 +304,11 @@ foreach ($peer in $peers.Keys) {
     # and the evidence -- with it, which is the whole thing -NoHalt is trying to
     # keep alive.
     $cfg.debug.desync_halt     = -not $NoHalt
-    $cfg.debug.record          = [bool]$Record
+    # Keep the main config's recording setting unless explicitly overridden.
+    # This also lets restart_test inherit debug.record from build/Release.
+    if ($PSBoundParameters.ContainsKey('Record')) {
+        $cfg.debug.record = [bool]$Record
+    }
     foreach ($option in $houseOptions.Keys) {
         if ($PSBoundParameters.ContainsKey($option)) {
             $cfg.debug | Add-Member -NotePropertyName $houseOptions[$option] -NotePropertyValue ([bool]$PSBoundParameters[$option]) -Force

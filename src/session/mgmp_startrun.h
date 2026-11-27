@@ -26,7 +26,9 @@ void startrun_scene_tick(void* gear_screen);   // the InventoryScreen2, or null
 
 // CLIENT: 1 while this game is setting off to a map of its own from the host's
 // stream, 2 once that map came out as the host's (the host's fresh save is not
-// needed then), 0 otherwise. startrun_map_kept: the 2 was used.
+// needed then), 0 otherwise. The match survives gear and act selection until
+// the departure save consumes it. A new run or generation resets the answer.
+// startrun_map_kept: the answer was used, or a save replaces the run.
 int  startrun_map_state();
 
 // CLIENT, inside its gear screen's update: the host's gear screen closed. If

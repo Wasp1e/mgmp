@@ -42,6 +42,7 @@ void session_on_hello(uint8_t from, const Hello& h);
 
 bool        session_ready();
 const char* session_status();   // one line for the banner / diagnostics
+const char* session_peer_name(uint8_t peer); // accepted HELLO nickname, or empty
 
 // --- starting and stopping a session at RUNTIME ------------------------------
 //

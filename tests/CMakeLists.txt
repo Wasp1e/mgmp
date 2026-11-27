@@ -61,6 +61,17 @@ target_compile_options(test_map_checkpoint PRIVATE /Gy)
 target_link_options(test_map_checkpoint PRIVATE /OPT:REF)
 add_test(NAME test_map_checkpoint COMMAND test_map_checkpoint)
 
+add_executable(test_startrun_map test_startrun_map.cpp ${CMAKE_SOURCE_DIR}/src/core/mgmp_mem.cpp)
+target_link_libraries(test_startrun_map PRIVATE minhook)
+target_include_directories(test_startrun_map PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/session ${CMAKE_SOURCE_DIR}/src/core
+    ${CMAKE_SOURCE_DIR}/src/net ${CMAKE_SOURCE_DIR}/src/determinism
+    ${CMAKE_SOURCE_DIR}/third_party/minhook/include)
+target_compile_definitions(test_startrun_map PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(test_startrun_map PRIVATE /Gy)
+target_link_options(test_startrun_map PRIVATE /OPT:REF)
+add_test(NAME test_startrun_map COMMAND test_startrun_map)
+
 add_executable(test_rng_float test_rng_float.cpp rng_float_probe.asm
     ${CMAKE_SOURCE_DIR}/src/determinism/mgmp_rng_float.asm
     ${CMAKE_SOURCE_DIR}/src/determinism/mgmp_record.cpp

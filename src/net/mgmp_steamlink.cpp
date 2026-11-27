@@ -322,4 +322,15 @@ uint64_t steamlink_self_id() {
 
 const char* steamlink_error() { return g.error; }
 
+const char* steamlink_self_name() {
+    // Optional UI data: a missing export must not disable the relay.
+    if (!g.api.ok || !g.api.friends) return "";
+    using fn_name = const char* (__cdecl*)(void*);
+    const HMODULE module = GetModuleHandleW(L"steam_api64.dll");
+    const auto get_name = module ? (fn_name)GetProcAddress(module,
+        "SteamAPI_ISteamFriends_GetPersonaName") : nullptr;
+    const char* name = get_name ? get_name(g.api.friends) : nullptr;
+    return name ? name : "";
+}
+
 } // namespace mgmp

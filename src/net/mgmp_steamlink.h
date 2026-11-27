@@ -26,6 +26,7 @@ void steamlink_stop();
 // Our own SteamID64, or 0 if Steam is not reachable. For the player to copy and
 // send to a friend.
 uint64_t steamlink_self_id();
+const char* steamlink_self_name(); // optional UTF-8 Steam nickname
 
 const char* steamlink_error();   // "" unless the last call above failed
 

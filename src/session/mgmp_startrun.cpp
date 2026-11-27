@@ -92,7 +92,6 @@ constexpr uintptr_t kNode_Seed     = 0x118;
 constexpr uintptr_t kNode_Type     = 0x138;
 constexpr uint64_t  kSeedWaitMs    = 10000;   // the client on its loading screen, for the host's
 constexpr uint64_t  kSeedFreshMs   = 90000;
-constexpr uint64_t  kMatchKeepMs   = 120000;
 
 constexpr uint32_t kMaxParty   = 8;
 constexpr uint32_t kMaxCollars = 16;
@@ -259,10 +258,13 @@ void* __fastcall gen_map(void* map, void* name, void* flag, void* d) {
     void* r = g.o_genmap(map, name, flag, d);
     const bool was_pending = g.map_pending;
     g.map_pending = false;
+    g.map_matched_at = 0;
     uint32_t n = 0;
     const uint32_t h = map_hash(map, n);
     if (got && h == hs.hash && n == hs.count) {
-        if (was_pending) g.map_matched_at = GetTickCount64();
+        // The map can be generated immediately after collars, before gear or
+        // ActSelection. Keep that answer until the departure save consumes it.
+        g.map_matched_at = GetTickCount64();
         log_line("STARTRUN", "<- this map is the host's: %u node(s), hash %08x, from its stream"
                              " (waited %llu ms)%s", n, h, (unsigned long long)(GetTickCount64() - t0),
                  was_pending ? " -- this game keeps its run, no reload" : "");
@@ -326,11 +328,15 @@ void* __fastcall act_tick(void* screen, void* b, void* c, void* d) {
         const int act = g.act_pending;
         g.act_pending = 0;
         if (GetTickCount64() - g.act_at < kStaleMs) {
-            g.map_pending    = true;
-            g.map_pending_at = GetTickCount64();
-            g.map_matched_at = 0;
+            if (!g.map_matched_at) {
+                g.map_pending    = true;
+                g.map_pending_at = GetTickCount64();
+            }
             g.act_ours = true;
-            act_difficulties(g.act_difficulty, true);
+            const bool difficulty_ok = act_difficulties(g.act_difficulty, true);
+            log_line("STARTRUN", "act difficulty %d/%d/%d %s before act %d",
+                     g.act_difficulty[0], g.act_difficulty[1], g.act_difficulty[2],
+                     difficulty_ok ? "applied" : "unavailable", act);
             const bool ok = safe_act(screen, act);
             g.act_ours = false;
             log_line("STARTRUN", ok ? "<- act %d, as the host picked -- this game sets off into it"
@@ -1025,9 +1031,10 @@ void startrun_scene_tick(void* gear_screen) {
     if (real) {
         done.storage[0] = (void*)(g.base_ + kRva_EmbarkDoneVt);
         done.storage[1] = gear_screen;
-        g.map_pending    = true;
-        g.map_pending_at = GetTickCount64();
-        g.map_matched_at = 0;
+        if (!g.map_matched_at) {
+            g.map_pending    = true;
+            g.map_pending_at = GetTickCount64();
+        }
     }
     g.playing_ours = true;
     const bool ok = safe_play(owner, &kind, &done);
@@ -1149,9 +1156,10 @@ void startrun_gear_closed(void* screen) {
     }
     uint64_t cut = 0;
     if (!mem_read((const uint8_t*)screen + kScreen_CutSize, &cut, sizeof(cut))) return;
-    g.map_pending    = true;
-    g.map_pending_at = GetTickCount64();
-    g.map_matched_at = 0;
+    if (!g.map_matched_at) {
+        g.map_pending    = true;
+        g.map_pending_at = GetTickCount64();
+    }
     if (cut) {
         // The screen names a cutscene (the way to ActSelection, 2026-11-14): the
         // confirm plays it with the screen's own `done`, as 0x14034D948 does.
@@ -1185,12 +1193,15 @@ void startrun_gear_closed(void* screen) {
 int startrun_map_state() {
     if (net_role() == NetRole::Host) return 0;
     const uint64_t now = GetTickCount64();
-    if (g.map_matched_at && now - g.map_matched_at < kMatchKeepMs) return 2;
+    if (g.map_matched_at) return 2;
     if (g.map_pending && now - g.map_pending_at < 60000) return 1;
     return 0;
 }
 
-void startrun_map_kept() { g.map_matched_at = 0; }
+void startrun_map_kept() {
+    g.map_matched_at = 0;
+    g.map_pending = false;
+}
 
 bool startrun_on_message(const ChoiceMsg& m) {
     if (m.kind == kChoiceMapSeed) return true;   // taken on arrival, by seed_tap
@@ -1241,6 +1252,7 @@ bool startrun_on_message(const ChoiceMsg& m) {
             if (m.index + 1 > g.collars_n) g.collars_n = m.index + 1;
         }
     } else if (m.kind == kChoiceRunDefend) {
+        startrun_map_kept();
         strncpy_s(g.map, m.name, _TRUNCATE);
         g.defend     = true;
         g.pending    = g.o_defend != nullptr;
@@ -1248,6 +1260,10 @@ bool startrun_on_message(const ChoiceMsg& m) {
         log_line("STARTRUN", "<- the host's cats defend the House ('%s', %u cat(s)) -- following"
                              " from the House", g.map, g.party_n);
     } else {
+        // A new party starts a new map lifecycle, before collars generate it.
+        startrun_map_kept();
+        g.map_pending = true;
+        g.map_pending_at = GetTickCount64();
         strncpy_s(g.map, m.name, _TRUNCATE);
         g.defend     = false;
         g.pending    = g.o_go != nullptr;

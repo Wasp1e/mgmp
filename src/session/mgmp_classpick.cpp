@@ -1,5 +1,6 @@
 #include "mgmp_house.h"
 #include "mgmp_classpick.h"
+#include "mgmp_session.h"
 #include "mgmp_lockstep.h"
 #include "mgmp_catsync.h"
 #include "mgmp_invsync.h"
@@ -195,6 +196,8 @@ struct State {
     char     muts[kClassPickCats][48] = {};
     uint64_t inv_at     = 0;     // the inventory screen's last update
     void*    inv_screen = nullptr;
+    ClassCatBadgeView inv_badge{};
+    uint64_t inv_badge_at = 0;
     void*    adventure_gear = nullptr;
     void*    run_backpack = nullptr;
     void*    gear_ready_for = nullptr;  // an explicit click before the stage was published
@@ -429,6 +432,7 @@ void __fastcall gear_confirm(void* screen) {
 
 void dim_slots(void* screen);
 void dim_tag(void* tag);
+void refresh_inventory_badge(void* screen);
 
 void* __fastcall inv_tick(void* a, void* b, void* c, void* d) {
     invsync_on_screen_tick();
@@ -464,6 +468,7 @@ void* __fastcall inv_tick(void* a, void* b, void* c, void* d) {
     }
     void* r = g.o_inv(a, b, c, d);
     dim_slots(a);
+    refresh_inventory_badge(a);
     if (g.host_gear_closed && net_role() != NetRole::Host) {
         g.host_gear_closed = false;
         // A late word is dropped: left waiting, it shut the friend's next
@@ -1680,6 +1685,46 @@ void* cat_by_key(uint64_t key) {
     return cat;
 }
 
+void refresh_inventory_badge(void* screen) {
+    g.inv_badge_at = 0;
+    g.inv_badge = ClassCatBadgeView{};
+    if (!net_active() || !screen) return;
+    uint64_t key = 0;
+    if (!mem_read((uint8_t*)screen + kInv_CatKey, &key, sizeof(key)) || !key || key == kFree)
+        return;
+    // Resolve only from the native inventory update, never from the renderer.
+    void* cat = cat_by_key(key);
+    uint64_t uid = 0, actual_key = 0;
+    if (!cat || !mem_read((uint8_t*)cat + kCat_Key, &actual_key, sizeof(actual_key)) ||
+        actual_key != key || !mem_read(cat, &uid, sizeof(uid)) || !uid) return;
+    uint8_t owner = 0xFF;
+    // During the initial gear stage use the same table as the collar chooser.
+    if (host_gear_screen()) {
+        const int ci = cat_index(key);
+        if (ci >= 0) owner = g.owner[ci];
+    } else if (net_role() != NetRole::Host && g.active && g.view.phase == 2) {
+        for (uint32_t i = 0; i < g.view.cats; ++i)
+            if (g.view.cat_key[i] == key) { owner = g.view.cat_owner[i]; break; }
+    }
+    if (owner >= kMaxPeers) {
+        uint64_t ids[16]{};
+        uint8_t positions[16]{};
+        const uint32_t n = lockstep_owners_copy(ids, positions, 16);
+        for (uint32_t i = 0; i < n; ++i)
+            if (ids[i] == uid) { owner = positions[i]; break; }
+    }
+    if (owner >= kMaxPeers) return;
+    auto& badge = g.inv_badge;
+    badge.inventory = true;
+    badge.owner_position = owner;
+    badge.mine = owner == net_peer_pos();
+    mem_read((uint8_t*)cat + 0x5C, &badge.sex, sizeof(badge.sex));
+    uint8_t peers[kMaxPeers]{};
+    if (net_peer_ids(peers, kMaxPeers) && owner < net_peer_count())
+        strncpy_s(badge.owner_name, session_peer_name(peers[owner]), _TRUNCATE);
+    g.inv_badge_at = GetTickCount64();
+}
+
 bool safe_unequip_to(void* cat, void* item, int list, bool* out) {
     __try { *out = g.unequip(cat, item, list, 0); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -2329,6 +2374,7 @@ bool classpick_on_message(const ChoiceMsg& m, uint8_t from) {
         memset(b.bonus[m.index], 0, sizeof(b.bonus[m.index]));
         b.cat_key[m.index]  = m.cat;
         b.cat_mine[m.index] = m.aux == net_peer_pos();
+        b.cat_owner[m.index] = m.aux < kMaxPeers ? (uint8_t)m.aux : 0xFF;
         strncpy_s(b.cat_name[m.index], m.name, _TRUNCATE);
     } else if (m.kind == kChoiceClassTag && m.index < kClassPickTags) {
         b.tags = m.count < kClassPickTags ? m.count : kClassPickTags;
@@ -2362,6 +2408,51 @@ bool classpick_on_message(const ChoiceMsg& m, uint8_t from) {
             ready = RunReady{};
         }
         b = ClassPickView{};
+    }
+    return true;
+}
+
+bool classpick_current_cat_badge(ClassCatBadgeView& out) {
+    out = ClassCatBadgeView{};
+    if (!net_active()) return false;
+    if (inv_up()) {
+        if (!g.inv_badge_at || GetTickCount64() - g.inv_badge_at >= kGoneMs) return false;
+        out = g.inv_badge;
+        return true;
+    }
+    if (!chooser_up()) return false;
+    uint64_t key = 0;
+    if (!mem_read((const uint8_t*)g.chooser + kCh_Current, &key, sizeof(key)) ||
+        key == kFree) return false;
+    if (net_role() == NetRole::Host) {
+        if (g.phase != 1 || g.claimed_for != g.chooser) return false;
+        const int ci = cat_index(key);
+        if (ci < 0 || g.owner[ci] >= kMaxPeers) return false;
+        out.owner_position = g.owner[ci];
+    } else {
+        if (!g.active || g.view.phase != 1) return false;
+        for (uint32_t i = 0; i < g.view.cats; ++i)
+            if (g.view.cat_key[i] == key) { out.owner_position = g.view.cat_owner[i]; break; }
+        if (out.owner_position >= kMaxPeers) return false;
+    }
+    out.mine = out.owner_position == net_peer_pos();
+    uint8_t peers[kMaxPeers]{};
+    if (net_peer_ids(peers, kMaxPeers) && out.owner_position < net_peer_count())
+        strncpy_s(out.owner_name, session_peer_name(peers[out.owner_position]), _TRUNCATE);
+    // Same CatData sex field used for the game's male/female symbol. Read the
+    // local chooser's copies so no extra messages or registry calls are needed.
+    const uint8_t *begin = nullptr, *end = nullptr;
+    if (mem_read((const uint8_t*)g.chooser + kCh_CopyBegin, &begin, sizeof(begin)) &&
+        mem_read((const uint8_t*)g.chooser + kCh_CopyEnd, &end, sizeof(end)) &&
+        begin && (uintptr_t)end >= (uintptr_t)begin &&
+        ((uintptr_t)end - (uintptr_t)begin) / kCat_Size <= kClassPickCats) {
+        for (uintptr_t at = (uintptr_t)begin; at + kCat_Size <= (uintptr_t)end; at += kCat_Size) {
+            uint64_t cat_key = 0;
+            if (mem_read((const uint8_t*)at + kCat_Key, &cat_key, sizeof(cat_key)) && cat_key == key) {
+                mem_read((const uint8_t*)at + 0x5C, &out.sex, sizeof(out.sex));
+                break;
+            }
+        }
     }
     return true;
 }

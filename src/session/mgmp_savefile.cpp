@@ -1179,6 +1179,9 @@ void savefile_on_message(const SaveFileMsg& m) {
         leave_request_reload();
     }
 
+    // This file replaces the run, including any pending map-generation answer.
+    startrun_map_kept();
+
     if (g.blob) free(g.blob);
     g.blob = (uint8_t*)malloc(m.size);
     if (!g.blob) { g.blob_size = 0; return; }

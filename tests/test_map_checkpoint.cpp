@@ -138,6 +138,18 @@ int exercise() {
     g.is_client = true; backpack_open = true;
     node_click(closure,nullptr,nullptr,nullptr);
     if (meows != 4 || saves != old_saves || g.client_vote != -1) return 13;
+    // A new run starts on node zero itself. Its first battle must still have
+    // a SAVEFILE checkpoint, while repeated entry into that tile stays unsafe.
+    g.is_client = false;
+    backpack_open = false;
+    follow_on_run_restart();
+    put(marker,kMarker_AtNode,&source,8);
+    put(marker,kMarker_Selected,&source,8);
+    take_entry_checkpoint(map,a);
+    if (saves != old_saves + 1 || saved_node != 0 || !g.checkpoint_valid) return 14;
+    remember_node(0,2,5,456);
+    take_entry_checkpoint(map,a);
+    if (saves != old_saves + 1 || g.checkpoint_valid) return 15;
     return 0;
 }
 }

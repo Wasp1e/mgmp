@@ -153,6 +153,7 @@ struct State {
     uint32_t suppressed     = 0;
     bool     warned_no_map  = false;
     bool checkpoint_valid = false;
+    bool checkpoint_capturing = false;
     void* checkpoint_map = nullptr;
     void* checkpoint_node = nullptr;
     uint64_t checkpoint_seed = 0;
@@ -694,7 +695,8 @@ bool follow_map_save_safe() {
         return false;
     // The walk can finish before EnterNode is dispatched. That frame is
     // already on the unfinished destination, even though the map still ticks.
-    return g.checkpoint_map != g.map || g.checkpoint_node != node_at(g.map, at);
+    return g.checkpoint_capturing ||
+           g.checkpoint_map != g.map || g.checkpoint_node != node_at(g.map, at);
 }
 
 // A native click selects and walks to the destination BEFORE EnterNode. Saving
@@ -709,11 +711,17 @@ static void prepare_entry_checkpoint(void* map, void* node) {
     uint32_t at = 0, selected = 0, destination = 0;
     if (g.map != map || !index_of_node(map, node, destination) ||
         !follow_marker_node(at) || !follow_selected_node(selected) ||
-        at != selected || at == destination) {
+        at != selected || (at == destination && (g.have_here || destination != 0))) {
         log_line("FOLLOW", "not saving an entry checkpoint after map selection/movement");
         return;
     }
+    // At the start of a fresh map the marker is already on node zero, before
+    // its first battle has been entered. That is a valid replay checkpoint.
+    // The exception is scoped to this capture; later flushes on the unfinished
+    // destination remain forbidden.
+    g.checkpoint_capturing = true;
     g.checkpoint_valid = savefile_checkpoint_before_battle();
+    g.checkpoint_capturing = false;
     log_line("FOLLOW", "checkpoint before map click: source %u destination %u saved=%u",
              at, destination, g.checkpoint_valid ? 1u : 0u);
 }

@@ -4,15 +4,13 @@ An unofficial mod that lets two people play one Mewgenics campaign together:
 the same House, the same runs, the same cats and the same fights, each player
 in charge of their own half of the cats.
 
-Version **0.31 pre-release** (network protocol 121), for Mewgenics **1.1.21239**.
+Version **0.32 pre-release** (network protocol 121), for Mewgenics **1.1.21239**.
 
-Release 0.31 includes shared run confirmation, House shop stock refresh,
-inventory lifetime fixes, synchronized music, night playback improvements and
-halt reports. The November 28 update fixes stale enemy sprite facing after
-movement, keeps map-click meows while backpacks block travel, adds a host-left
-note, and saves before selecting the next node. Both players must replace the
-DLL and restart. Enemy facing, the collars-to-gear transition and backpack map
-blocking have been checked in live play; other changes need broader testing.
+Release 0.32 fixes House defense party ownership, startup reload and first-battle
+recovery, and map voting while another player has the backpack open. Cat owners
+are shown across inventory screens. In-game mod notes use Russian for a Russian
+game and English otherwise. Both players must update and restart.
+See [release notes](docs/release-0.32.md) for details and validation limits.
 
 This is a fork of [SanTertrust/mgmp](https://github.com/SanTertrust/mgmp),
 which laid the foundation: the battle lockstep, the network layer and the

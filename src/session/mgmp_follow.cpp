@@ -852,6 +852,11 @@ static void send_vote(uint32_t index, uint32_t meow = 0, bool sound_only = false
     net_send_choice(v);
 }
 
+static bool node_has_vote(uint32_t index) {
+    return g.host_vote == (int32_t)index || g.client_vote == (int32_t)index ||
+           g.pick == (int32_t)index;
+}
+
 static bool vote_click(void* node) {
     if (!g.on || !net_active() || !g.map || !node) return true;
     Guard guard;
@@ -860,13 +865,18 @@ static bool vote_click(void* node) {
     const char* type = node_type_name(node_type(node));
 
     if (map_backpack_open()) {
-        // Let both players hear the click before blocking selection/movement.
-        // This is sound only: do not leave a vote that could start the node
-        // automatically once the backpack closes.
         const uint32_t meow = meow_new_seed();
-        send_vote(index, meow, true);
+        // A first pick may wait while the friend sorts their backpack. Never
+        // confirm an existing pick or accumulate the host's go-alone clicks.
+        const bool blocked = invsync_screen_open() || node_has_vote(index);
+        send_vote(index, meow, blocked);
         if (meow) meow_play(meow);
-        log_line("FOLLOW", "map click meowed, then blocked before selection: a backpack is open");
+        if (!blocked) {
+            if (g.is_client) g.client_vote = (int32_t)index;
+            else { g.host_vote = (int32_t)index; g.host_clicks = 1; }
+        }
+        log_line("FOLLOW", blocked ? "map click meowed, then blocked: a backpack is open and the pick cannot advance"
+                                    : "first map pick recorded while the friend's backpack is open; waiting for confirmation");
         return false;
     }
 
@@ -971,7 +981,7 @@ void follow_on_vote(const ChoiceMsg& m, uint8_t from) {
     // (a clicker that had not heard of it yet).
     const int32_t mine = g.is_client ? g.client_vote : g.host_vote;
     if (m.aux && mine != (int32_t)m.index) meow_play(m.aux);
-    if (map_backpack_open()) return;
+    if (map_backpack_open() && node_has_vote(m.index)) return;
     show_pick((int32_t)m.index);
 
     if (g.is_client) {

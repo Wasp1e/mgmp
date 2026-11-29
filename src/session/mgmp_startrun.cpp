@@ -840,6 +840,12 @@ void* __fastcall defend_house(void* dir, void* name, void* cats) {
         char s[48];
         read_str(name, s, sizeof(s));
         send_party(cats);
+        KeyVec party{};
+        if (cats && mem_read(cats, &party, sizeof(party)) && party.data && party.count <= kMaxParty) {
+            uint64_t keys[kMaxParty]{};
+            if (mem_read(party.data, keys, party.count * sizeof(uint64_t)))
+                classpick_begin_defense(keys, party.count);
+        }
         send(kChoiceRunDefend, 0, 0, 0, s);
         log_line("STARTRUN", "-> the host's cats defend the House ('%s') -- the other player's"
                              " game goes to its own gear screen", s);
@@ -925,6 +931,7 @@ void defend_after_host() {
     }
     memcpy(keys, g.party, g.party_n * sizeof(uint64_t));
     KeyVec cats{ g.party_n, g.party_n, (uint64_t*)keys };
+    classpick_begin_defense(g.party, g.party_n);
     g.ours = true;
     const bool ok = safe_defend(dir, &name, &cats);
     g.ours = false;

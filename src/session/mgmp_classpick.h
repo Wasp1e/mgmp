@@ -22,6 +22,8 @@ void classpick_set_base(uintptr_t base);
 // makes the client's picks on it. Client: drops a menu the host stopped sending.
 void classpick_pump();
 void classpick_on_run_restart();
+// Explicit House-defense entry; its party bypasses the collar chooser.
+void classpick_begin_defense(const uint64_t* keys, uint32_t count);
 
 // Choice kinds kChoiceClassCat..kChoiceClassEquip, kChoiceClassStats, kChoiceClassUnequip.
 bool classpick_on_message(const ChoiceMsg& m, uint8_t from);

@@ -54,8 +54,12 @@ bool net_active() { return true; }
 void net_end_battle_checkpoint() {}
 void net_clear_battle_checkpoint() {}
 uint8_t net_self() { return 0; }
-uint8_t net_peer_count() { return 1; }
-bool net_peer_ids(uint8_t*, uint8_t) { return false; }
+static uint8_t players = 1;
+uint8_t net_peer_count() { return players; }
+bool net_peer_ids(uint8_t* ids, uint8_t) {
+    if (players < 2) return false;
+    ids[0] = 0; ids[1] = 1; return true;
+}
 bool net_send_enter_node(const EnterNodeMsg&) { return true; }
 bool net_send_choice(const ChoiceMsg& message) { last_choice = message; return true; }
 bool net_send_enter_node_to(uint8_t, const EnterNodeMsg&) { return true; }
@@ -138,6 +142,37 @@ int exercise() {
     g.is_client = true; backpack_open = true;
     node_click(closure,nullptr,nullptr,nullptr);
     if (meows != 4 || saves != old_saves || g.client_vote != -1) return 13;
+    // First vote is accepted with a remote backpack open, but repeats cannot
+    // confirm it or build up the host's five-click override.
+    g.is_client = false; backpack_open = false; players = 2;
+    g.peer_backpack[1] = true;
+    g.host_vote = g.client_vote = -1; show_pick(-1);
+    node_click(closure,nullptr,nullptr,nullptr);
+    if (g.host_vote != 1 || g.host_clicks != 1 || g.vote_go || saves != old_saves ||
+        last_choice.name[0]) return 16;
+    for (int i = 0; i < 6; ++i) node_click(closure,nullptr,nullptr,nullptr);
+    if (g.host_clicks != 1 || g.vote_go || saves != old_saves ||
+        strcmp(last_choice.name,"map-click-sound")) return 17;
+    // The recipient must display the first vote even while in its own bag.
+    ChoiceMsg pick{}; pick.kind = kChoiceNode; pick.index = 1;
+    g.host_vote = g.client_vote = -1; g.host_clicks = 0; show_pick(-1);
+    backpack_open = true;
+    follow_on_vote(pick,1);
+    if (g.client_vote != 1 || g.pick != 1 || g.vote_go) return 18;
+    // A click on the bobbing node is sound only, including on the client.
+    backpack_open = false; g.is_client = true; g.client_vote = -1;
+    node_click(closure,nullptr,nullptr,nullptr);
+    if (g.client_vote != -1 || strcmp(last_choice.name,"map-click-sound")) return 19;
+    show_pick(-1); g.host_vote = -1;
+    node_click(closure,nullptr,nullptr,nullptr);
+    if (g.client_vote != 1 || last_choice.name[0] || g.vote_go) return 20;
+    // Closing the bag alone does not start anything; the other player confirms.
+    g.is_client = false; g.host_vote = 1; g.client_vote = -1; show_pick(-1);
+    g.peer_backpack[1] = false;
+    if (g.vote_go) return 21;
+    follow_on_vote(pick,1);
+    if (!g.vote_go) return 22;
+    g.vote_go = false; players = 1;
     // A new run starts on node zero itself. Its first battle must still have
     // a SAVEFILE checkpoint, while repeated entry into that tile stays unsafe.
     g.is_client = false;

@@ -341,23 +341,27 @@ const uint8_t kInvInitHead[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10};
 using fn_inv_init = void* (__fastcall*)(void*, uint32_t, void*, void*, uint8_t);
 fn_inv_init o_inv_init = nullptr;
 uint32_t inv_initializing = 0;
+uint64_t defense_entry_at = 0;
 
 void* __fastcall inv_init(void* a, uint32_t b, void* c, void* d, uint8_t e) {
     authorized_gear_exit = nullptr;
+    const bool defense = defense_entry_at && GetTickCount64() - defense_entry_at < kGearWaitMs;
+    defense_entry_at = 0;
     uint32_t node = 0;
-    const bool backpack = follow_current_node(node) || follow_marker_node(node) ||
-                          lockstep_in_battle();
+    const bool backpack = !defense && (follow_current_node(node) || follow_marker_node(node) ||
+                          lockstep_in_battle());
     g.run_backpack = backpack ? a : nullptr;
     void* done = nullptr;
     const bool starts_run = b == 0 && e == 0 && d &&
         mem_read((const uint8_t*)d + 0x38, &done, sizeof(done)) && !done;
-    const bool adventure = !backpack && (starts_run ||
+    const bool adventure = !backpack && (defense || starts_run ||
         (uintptr_t)_ReturnAddress() == g.base + kRva_AdventureGearInitReturn ||
         (net_role() == NetRole::Host ? g.claimed_for != nullptr : g.embark_due && gear_cats_required));
     g.adventure_gear = adventure ? a : nullptr;
     g.gear_ready_for = nullptr;
     if (adventure && shared_start())
-        log_line("CLASSPICK", "opened the adventure gear screen");
+        log_line("CLASSPICK", defense ? "opened the House defense gear screen (explicit entry)"
+                                     : "opened the adventure gear screen");
     if (adventure && net_role() != NetRole::Host && g.embark_due && gear_cats_required &&
         !gear_cats_applied && !gear_cats_failed) {
         bool ok = true;
@@ -1886,6 +1890,47 @@ void host_pump() {
 } // namespace
 
 // ---------------------------------------------------------------------------
+
+void classpick_begin_defense(const uint64_t* keys, uint32_t count) {
+    if (!net_active() || net_peer_count() < 2 || !keys || !count || count > kClassPickCats) return;
+    // The defense entry receives the actual selected keys. The previous run's
+    // director list and battle flag can still be present here, even in the House.
+    // Do not infer the new party or screen type from either of them.
+    defense_entry_at = GetTickCount64();
+    if (net_role() != NetRole::Host) return;
+    uint64_t ids[kClassPickCats]{};
+    void* party[kClassPickCats]{};
+    for (uint32_t i = 0; i < count; ++i) {
+        void* cat = cat_by_key(keys[i]);
+        if (!cat || !mem_read(cat, &ids[i], sizeof(ids[i])) || !ids[i]) {
+            log_line("CLASSPICK", "!! defense party key %016llx could not be resolved",
+                     (unsigned long long)keys[i]);
+            return;
+        }
+        party[i] = cat;
+    }
+    close_menu("starting House defense with a new party");
+    forget_cats();
+    for (uint32_t i = 0; i < count; ++i) {
+        g.key[i] = keys[i];
+        g.uid[i] = ids[i];
+        read_wstring((uint8_t*)party[i] + kCat_Name, g.name[i], sizeof(g.name[i]));
+        log_line("CLASSPICK", "defense key %016llx id=%016llx box picker=%d",
+                 (unsigned long long)keys[i], (unsigned long long)ids[i], startrun_box_picker(keys[i]));
+    }
+    g.cats = count;
+    pin_friend_picks(ids, count);
+    lockstep_claim_cats(ids, count, g.owner);
+    for (uint32_t i = 0; i < count; ++i) {
+        ChoiceMsg m{};
+        m.kind = kChoiceRunOwner;
+        m.cat = ids[i];
+        m.aux = g.owner[i];
+        net_send_choice(m);
+        log_line("CLASSPICK", "defense cat '%s' (%016llx) -> player %u", g.name[i],
+                 (unsigned long long)ids[i], (unsigned)g.owner[i]);
+    }
+}
 
 // THE CAT'S ICON. The cat card's icon picker (catinfo, "icon_selecter") gives
 // each icon a lambda, vftable 0xEDBFC0, holding the card at +8 and the icon's

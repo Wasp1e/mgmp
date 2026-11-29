@@ -3,7 +3,8 @@
 
 namespace mgmp {
 void log_line(const char*, const char*, ...) {}
-NetRole net_role() { return NetRole::Client; }
+static NetRole role = NetRole::Client;
+NetRole net_role() { return role; }
 bool net_active() { return true; }
 uint8_t net_peer_count() { return 2; }
 bool net_send_choice(const ChoiceMsg&) { return true; }
@@ -12,6 +13,12 @@ uint8_t net_peer_pos() { return 1; }
 bool net_peer_ids(uint8_t*, uint8_t) { return false; }
 void net_set_choice_tap(void (*)(const ChoiceMsg&)) {}
 void classpick_hide_ready_note() {}
+static uint64_t defense_keys[8]{};
+static unsigned defense_count = 0, prepared_at_native_entry = 0;
+void classpick_begin_defense(const uint64_t* keys, uint32_t count) {
+    defense_count = count;
+    memcpy(defense_keys, keys, count * sizeof(uint64_t));
+}
 bool classpick_allow_gear_exit(void*) { return true; }
 bool house_drag_remote_held(void*) { return false; }
 void house_drag_remote_placed(void*) {}
@@ -31,6 +38,14 @@ static void __fastcall native_act(void*, int) {
 static void* __fastcall native_tick(void*,void*,void*,void*) { return nullptr; }
 static void* __fastcall native_gen(void* map,void*,void*,void*) { return map; }
 static void __fastcall native_gear(void**) {}
+static void* __fastcall native_defense(void*,void*,void*) {
+    prepared_at_native_entry = defense_count;
+    return nullptr;
+}
+static void* __fastcall native_realloc(void*,size_t bytes) {
+    static uint64_t storage[8];
+    return bytes <= sizeof(storage) ? storage : nullptr;
+}
 
 int exercise() {
     void* save = save_data;
@@ -71,6 +86,22 @@ int exercise() {
     seed_box.ready = true; ++seed_box.hash;
     gen_map(map,nullptr,nullptr,nullptr);
     if (startrun_map_state()!=0) return 6;
+    // Defense bypasses collars: hand the actual selected keys to ownership
+    // before native code opens gear, on both host and client.
+    uint64_t selected[] = {0x25d,0x25c,0x259,0x25b};
+    KeyVec party{4,4,selected};
+    GameStr defense_map{}; make_str(defense_map,"terminator_1");
+    g.o_defend = native_defense;
+    role = NetRole::Host;
+    defend_house(director_data,&defense_map,&party);
+    if (prepared_at_native_entry != 4 || memcmp(defense_keys,selected,sizeof(selected))) return 8;
+    role = NetRole::Client;
+    defense_count = prepared_at_native_entry = 0;
+    g.realloc_ = native_realloc;
+    g.party_n = 4; memcpy(g.party,selected,sizeof(selected));
+    strcpy_s(g.map,"terminator_1");
+    defend_after_host();
+    if (prepared_at_native_entry != 4 || memcmp(defense_keys,selected,sizeof(selected))) return 9;
     DeleteCriticalSection(&seed_cs);
     return 0;
 }
